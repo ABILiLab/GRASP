@@ -144,8 +144,7 @@ for fold_idx, (train_idx, valid_idx) in enumerate(k_folds_idx):
     else:
         train_labels = [locs.split(',') for locs in train_df['Label']]
         all_y = tokenizer.mlb.transform(train_labels)
-    R = utils.build_R_from_Y(all_y)
-    print(f'Fold {fold_idx}: built label-correlation R from train Y, shape={getattr(R, "shape", None)}, lambda_corr={lambda_corr}')
+    R = None
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, drop_last=True, collate_fn=data_hetero.hetero_collate_func, num_workers=0)
     valid_dataset = data_hetero.RNAHeteroGraphDataset(root=data_prepared_root, dataset=ds_name, view='valid', df_data=valid_df, tokenizer=tokenizer, foldings=foldings, fea_kmer=features_kmer, fea_dacc=features_dacc, isMultiLabel=isMultiLabel, device='cpu')
     valid_loader = DataLoader(valid_dataset, batch_size=batch_size, drop_last=False, collate_fn=data_hetero.hetero_collate_func, num_workers=0)
