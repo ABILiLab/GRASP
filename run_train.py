@@ -25,7 +25,7 @@ parser.add_argument('--k_folds', type=int, default=5)
 parser.add_argument('--kmer_k', type=int, default=5)
 parser.add_argument('--dacc_lag', type=int, default=2)
 parser.add_argument('--isMultiLabel', type=bool, default=True)
-parser.add_argument('--isAutoThres', type=bool, default=False)
+parser.add_argument('--isAutoThres', type=bool, default=True)
 parser.add_argument('--device', default='cuda:0')
 parser.add_argument('--linearfold_cwd', default=None)
 parser.add_argument('--ilearn_dir', default=None)
@@ -115,20 +115,7 @@ mlb_classes = list(tokenizer.mlb.classes_)
 with open(os.path.join(checkpoint_folder, 'mlb_classes.txt'), 'w') as f:
     f.write('\n'.join(mlb_classes))
 print(f'Tokenizer and mlb_classes saved to {checkpoint_folder}')
-if isMultiLabel:
-    if isAutoThres:
-        ref_df = utils.read_fasta_to_df(input_path)
-        labels_list_ref = [locs.split(',') for locs in list(ref_df['Label'])]
-        all_labels = [label.strip() for sublist in labels_list_ref for label in sublist]
-        label_counter = Counter(all_labels)
-        total_samples = len(ref_df)
-        mean_freq = np.mean(list(label_counter.values())) / total_samples
-        thresholds = {label: float(np.clip(0.5 + 0.8 * (count / total_samples - mean_freq), 0.1, 0.9)) for label, count in label_counter.items()}
-        thres = np.array([thresholds[lab] for lab in list(tokenizer.mlb.classes_)])
-    else:
-        thres = 0.5
-else:
-    thres = 0.5
+thres = 0.5
 model_params = {'num_base_features': 20, 'num_loop_features': 20, 'num_stem_features': 19, 'hidden_dim': 128, 'num_labels': None, 'conv_type': 'GAT', 'n_conv_layers': 2, 'dropout': 0.5, 'batch_norm': True, 'use_stem_nodes': True}
 optimizer_params = {'optimizer': 'AdamW', 'learning_rate': learningrate, 'weight_decay': 0.0}
 scheduler_params = {'scheduler': 'CosineAnnealingWarmRestarts', 'T_0': 10, 'T_mult': 2, 'eta_min': 1e-06}
@@ -137,6 +124,15 @@ print(f'Start training at {datetime.now()}...')
 for fold_idx, (train_idx, valid_idx) in enumerate(k_folds_idx):
     train_df = df.iloc[train_idx]
     valid_df = df.iloc[valid_idx]
+    if isMultiLabel and isAutoThres:
+        labels_list_ref = [locs.split(',') for locs in list(train_df['Label'])]
+        all_labels = [label.strip() for sublist in labels_list_ref for label in sublist]
+        label_counter = Counter(all_labels)
+        total_samples = len(train_df)
+        mean_freq = np.mean(list(label_counter.values())) / total_samples
+        thresholds = {label: float(np.clip(0.5 + 0.8 * (count / total_samples - mean_freq), 0.1, 0.9)) for label, count in label_counter.items()}
+        thres = np.array([thresholds.get(lab, 0.5) for lab in list(tokenizer.mlb.classes_)])
+        print(f'Fold {fold_idx} AutoThres (train only):', thres)
     ds_name = f'{base_name}_hetero_fold_{fold_idx}_{data_version}'
     train_dataset = data_hetero.RNAHeteroGraphDataset(root=data_prepared_root, dataset=ds_name, view='train', df_data=train_df, tokenizer=tokenizer, foldings=foldings, fea_kmer=features_kmer, fea_dacc=features_dacc, isMultiLabel=isMultiLabel, device='cpu')
     if hasattr(train_dataset, 'data') and hasattr(train_dataset.data, 'y'):
@@ -144,7 +140,8 @@ for fold_idx, (train_idx, valid_idx) in enumerate(k_folds_idx):
     else:
         train_labels = [locs.split(',') for locs in train_df['Label']]
         all_y = tokenizer.mlb.transform(train_labels)
-    R = None
+    R = utils.build_R_from_Y(all_y)
+    print(f'Fold {fold_idx}: built label-correlation R from train Y, shape={getattr(R, "shape", None)}, lambda_corr={lambda_corr}')
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, drop_last=True, collate_fn=data_hetero.hetero_collate_func, num_workers=0)
     valid_dataset = data_hetero.RNAHeteroGraphDataset(root=data_prepared_root, dataset=ds_name, view='valid', df_data=valid_df, tokenizer=tokenizer, foldings=foldings, fea_kmer=features_kmer, fea_dacc=features_dacc, isMultiLabel=isMultiLabel, device='cpu')
     valid_loader = DataLoader(valid_dataset, batch_size=batch_size, drop_last=False, collate_fn=data_hetero.hetero_collate_func, num_workers=0)
